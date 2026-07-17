@@ -109,7 +109,7 @@
         {name:'Window lower corner',position:[1.34,1.47,-4.18],confidence:.97},
         {name:'Evidence marker 03',position:[-1.5,.25,1.25],confidence:.96},
         {name:'Open cabinet drawer',position:[3.55,1.1,-2.39],confidence:.93},
-        {name:'Overturned chair hub',position:[.78,.22,.05],confidence:.92}
+        {name:'Overturned chair hub',position:[1.31,.16,.22],confidence:.92}
       ],
       measurements:[
         {a:[1.45,1.43,-4.18],b:[4.05,1.43,-4.18],label:'2.60 m glazed opening'},
@@ -138,7 +138,7 @@
       labels:[
         {name:'Discharge elbow joint',position:[2.35,2.87,-.57],confidence:.94},
         {name:'Pump casing crown',position:[-.65,1.82,-.25],confidence:.95},
-        {name:'Gauge PG-204',position:[1.12,2.25,.66],confidence:.97},
+        {name:'Gauge PG-204',position:[2.35,2.20,.02],confidence:.97},
         {name:'Isolation valve handle',position:[-.15,2.06,-1.3],confidence:.93}
       ],
       measurements:[
@@ -232,6 +232,8 @@
   let lineSegments=[];
   let solidBoxes=[];
   let solidCylinders=[];
+  let solidTubes=[];
+  let solidLofts=[];
 
   function scenario(){ return scenarios[state.scenarioId]; }
   function rand(seed){const x=Math.sin(seed*999.31+78.233)*43758.5453;return x-Math.floor(x);}
@@ -258,6 +260,22 @@
 
   function rotateXZ(x,z,rotation){return[x*Math.cos(rotation)-z*Math.sin(rotation),x*Math.sin(rotation)+z*Math.cos(rotation)];}
 
+  function rotateXYZ(x,y,z,rotation=0){
+    if(!Array.isArray(rotation)){const[rx,rz]=rotateXZ(x,z,rotation||0);return[rx,y,rz];}
+    const[angleX=0,angleY=0,angleZ=0]=rotation;
+    const cosX=Math.cos(angleX),sinX=Math.sin(angleX),cosY=Math.cos(angleY),sinY=Math.sin(angleY),cosZ=Math.cos(angleZ),sinZ=Math.sin(angleZ);
+    return[
+      cosY*cosZ*x-cosY*sinZ*y+sinY*z,
+      (cosX*sinZ+sinX*cosZ*sinY)*x+(cosX*cosZ-sinX*sinZ*sinY)*y-sinX*cosY*z,
+      (sinX*sinZ-cosX*cosZ*sinY)*x+(sinX*cosZ+cosX*sinZ*sinY)*y+cosX*cosY*z
+    ];
+  }
+
+  function transformedPoint(origin,local,rotation){
+    const rotated=rotateXYZ(local[0],local[1],local[2],rotation);
+    return[origin[0]+rotated[0],origin[1]+rotated[1],origin[2]+rotated[2]];
+  }
+
   function scatterBox(cx,cy,cz,sx,sy,sz,count,color,seed,rotation=0,solid=true){
     for(let i=0;i<count;i++){
       const face=i%6,u=rand(seed+i*2.17)-.5,v=rand(seed+i*3.73)-.5;
@@ -265,8 +283,8 @@
       if(face===0||face===1){x=(face?1:-1)*sx/2;y=u*sy;z=v*sz;}
       if(face===2||face===3){x=u*sx;y=(face===3?1:-1)*sy/2;z=v*sz;}
       if(face===4||face===5){x=u*sx;y=v*sy;z=(face===5?1:-1)*sz/2;}
-      const [rx,rz]=rotateXZ(x,z,rotation);
-      addPoint(cx+rx,cy+y,cz+rz,color,seed+i,.92);
+      const[rx,ry,rz]=rotateXYZ(x,y,z,rotation);
+      addPoint(cx+rx,cy+ry,cz+rz,color,seed+i,.92);
     }
     if(solid)solidBoxes.push({cx,cy,cz,sx,sy,sz,color,rotation});
   }
@@ -296,6 +314,57 @@
       addPoint(x,y,z,color,seed+i,.9);
     }
     if(solid)solidCylinders.push({cx,cy,cz,radius,length,color,axis});
+  }
+
+  function tubeFrame(a,b){
+    const direction=normalize([b[0]-a[0],b[1]-a[1],b[2]-a[2]]),reference=Math.abs(direction[1])<.86?[0,1,0]:[1,0,0];
+    const side=normalize(cross(direction,reference)),up=normalize(cross(direction,side));
+    return{direction,side,up};
+  }
+
+  function scatterTube(a,b,radius,count,color,seed,solid=true){
+    const frame=tubeFrame(a,b);
+    for(let i=0;i<count;i++){
+      const angle=rand(seed+i*2.93)*Math.PI*2,cap=i%8===0,t=cap?(i%2):rand(seed+i*4.31),radial=cap?Math.sqrt(rand(seed+i*7.17))*radius:radius;
+      addPoint(
+        a[0]+(b[0]-a[0])*t+frame.side[0]*Math.cos(angle)*radial+frame.up[0]*Math.sin(angle)*radial,
+        a[1]+(b[1]-a[1])*t+frame.side[1]*Math.cos(angle)*radial+frame.up[1]*Math.sin(angle)*radial,
+        a[2]+(b[2]-a[2])*t+frame.side[2]*Math.cos(angle)*radial+frame.up[2]*Math.sin(angle)*radial,
+        color,seed+i,.93
+      );
+    }
+    if(solid)solidTubes.push({a:[...a],b:[...b],radius,color});
+  }
+
+  function scatterSphere(cx,cy,cz,radius,count,color,seed){
+    for(let i=0;i<count;i++){
+      const y=rand(seed+i*2.41)*2-1,angle=rand(seed+i*4.73)*Math.PI*2,ring=Math.sqrt(Math.max(0,1-y*y));
+      addPoint(cx+Math.cos(angle)*ring*radius,cy+y*radius,cz+Math.sin(angle)*ring*radius,color,seed+i,.94);
+    }
+  }
+
+  function signedPower(value,power){return Math.sign(value)*Math.pow(Math.abs(value),power);}
+
+  function loftRingPoint(station,angle,roundness,radial=1){
+    return[
+      signedPower(Math.cos(angle),roundness)*station.rx*radial,
+      station.cy+signedPower(Math.sin(angle),roundness)*station.ry*radial,
+      station.z
+    ];
+  }
+
+  function scatterLoft(cx,cz,stations,count,color,seed,roundness=.72,solid=true){
+    for(let i=0;i<count;i++){
+      const cap=i%10===0,angle=rand(seed+i*2.67)*Math.PI*2;
+      let station,radial=1;
+      if(cap){station=stations[Math.floor(i/10)%2?stations.length-1:0];radial=Math.sqrt(rand(seed+i*8.31));}
+      else{
+        const segment=Math.min(stations.length-2,Math.floor(rand(seed+i*5.11)*(stations.length-1))),t=rand(seed+i*7.37),a=stations[segment],b=stations[segment+1];
+        station={z:a.z+(b.z-a.z)*t,rx:a.rx+(b.rx-a.rx)*t,cy:a.cy+(b.cy-a.cy)*t,ry:a.ry+(b.ry-a.ry)*t};
+      }
+      const p=loftRingPoint(station,angle,roundness,radial);addPoint(cx+p[0],p[1],cz+p[2],color,seed+i,.94);
+    }
+    if(solid)solidLofts.push({cx,cz,stations:stations.map(station=>({...station})),color,roundness});
   }
 
   function scatterTorusQuarter(cx,cy,cz,majorRadius,tubeRadius,count,color,seed){
@@ -343,14 +412,21 @@
     scatterBox(3.55,1.68,-3.16,1.02,.5,.68,340,'#7d8783',13200,0,true);
     scatterBox(3.55,1.10,-2.24,.35,.05,.05,120,'#3e332b',13600,0,true);
 
-    // Overturned chair, marker, glove and papers are the same staged objects.
-    scatterBox(.78,.22,.05,1.0,.18,.96,520,'#1b2221',13800,-.38,true);
-    scatterBox(1.12,.48,.42,.18,.92,1.0,460,'#1b2221',14400,-.38,true);
-    scatterCylinder(.82,.18,.02,.1,.62,280,'#697370',14900,'x',true);
-    [[.25,-.48],[.62,-.62],[1.22,-.48],[1.38,.1],[.9,.58]].forEach((p,index)=>{
-      scatterCylinder(p[0],.12,p[1],.055,.58,130,'#596461',15300+index*160,'x',false);
-      scatterCylinder(p[0]+.12,.095,p[1],.10,.10,90,'#171d1c',16200+index*110,'z',true);
-    });
+    // The chair uses the same full 3D tumble transform as the source scene.
+    // Keeping the seat, back, post, hub and five spokes separate makes the
+    // object readable from either side instead of collapsing into one blob.
+    const chairOrigin=[.78,.43,.05],chairRotation=[.15,-.38,1.16],chairPoint=local=>transformedPoint(chairOrigin,local,chairRotation);
+    const seatCenter=chairPoint([0,.08,0]),backCenter=chairPoint([0,.55,.42]);
+    scatterBox(seatCenter[0],seatCenter[1],seatCenter[2],1.0,.18,.96,680,'#202827',13800,chairRotation,true);
+    scatterBox(backCenter[0],backCenter[1],backCenter[2],1.0,.92,.14,640,'#252e2d',14500,[.03,-.38,1.16],true);
+    const postTop=chairPoint([0,-.02,0]),hub=chairPoint([0,-.62,0]);
+    scatterTube(postTop,hub,.10,420,'#909b98',15200,true);
+    scatterSphere(hub[0],hub[1],hub[2],.14,230,'#788481',15700);
+    for(let index=0;index<5;index++){
+      const angle=index*Math.PI*2/5,spokeStart=chairPoint([Math.sin(angle)*.10,-.62,Math.cos(angle)*.10]),caster=chairPoint([Math.sin(angle)*.66,-.62,Math.cos(angle)*.66]);
+      scatterTube(spokeStart,caster,.055,230,'#8b9693',16000+index*420,true);
+      scatterSphere(caster[0],caster[1],caster[2],.11,150,'#101616',18200+index*190);
+    }
     scatterBox(-1.5,.18,1.25,.38,.36,.18,250,'#e2ad27',16900,0,true);
     scatterBox(-.83,.055,1.05,.40,.06,.25,230,'#2879c7',17200,-.36,true);
     [[-.05,1.45,-.22],[.37,1.31,.18],[-.40,1.67,.34],[.13,1.80,-.36]].forEach((p,index)=>scatterBox(p[0],.025,p[1],.48,.018,.34,145,'#dedbd3',17600+index*180,p[2],true));
@@ -378,12 +454,14 @@
     scatterCylinder(2.35,1.05,-.57,.46,.16,420,'#263538',23700,'y',true);
     scatterCylinder(2.35,2.52,-.57,.46,.16,420,'#263538',24200,'y',true);
 
-    scatterCylinder(1.12,2.25,.53,.38,.18,500,'#263538',24700,'z',true);
-    scatterCylinder(1.12,2.25,.635,.31,.035,280,'#e3e4dc',25300,'z',false);
-    scatterBox(1.175,2.30,.665,.035,.23,.025,120,'#cf554c',25600,-.7,true);
-    scatterCylinder(1.12,1.60,.51,.07,.6,260,'#7d8988',25800,'y',true);
+    // PG-204 is radially mounted on the discharge riser, not suspended in space.
+    scatterCylinder(2.35,2.20,-.275,.085,.22,300,'#7d8988',24700,'z',true);
+    scatterCylinder(2.35,2.20,-.095,.38,.18,560,'#263538',25100,'z',true);
+    scatterCylinder(2.35,2.20,.015,.31,.035,320,'#e3e4dc',25700,'z',false);
+    scatterBox(2.405,2.25,.045,.035,.23,.025,140,'#cf554c',26100,[0,0,-.7],true);
+    scatterSphere(2.35,2.20,.055,.045,90,'#263538',26300);
 
-    scatterCylinder(-.15,1.62,-1.30,.18,.74,360,'#7d8988',26200,'y',true);
+    scatterCylinder(-.15,1.62,-1.30,.18,.74,360,'#7d8988',26500,'y',true);
     for(let i=0;i<440;i++){
       const angle=rand(26600+i)*Math.PI*2,radial=.4+(rand(27100+i)-.5)*.10;
       addPoint(-.15+Math.cos(angle)*radial,2.06+(rand(27600+i)-.5)*.09,-1.30+Math.sin(angle)*radial,'#e0a72f',26600+i,.92);
@@ -415,10 +493,11 @@
     scatterBox(-2.8,2.65,1.02,4.8,.08,.08,460,'#8b9591',24500,0,true);
     for(let index=-5;index<=5;index++)scatterBox(-2.8+index*.43,2.65,.8,.05,.05,.52,90,'#8b9591',25000+(index+5)*110,0,true);
 
-    scatterBox(3.65,.015,2.35,1.8,.03,1.45,520,'#171b1a',26300,0,true);
-    [-.9,0,.9].forEach((x,index)=>scatterCylinder(3.65+x,.59,1.55,.045,1.18,230,'#dfa52c',26900+index*250,'y',true));
-    scatterCylinder(3.65,1.13,1.55,.045,1.8,300,'#dfa52c',27700,'x',true);
-    scatterCylinder(3.65,.62,1.55,.045,1.8,300,'#dfa52c',28100,'x',true);
+    // The protected opening sits in the rear-right bay in every source view.
+    scatterBox(3.65,.015,-2.05,1.8,.03,1.45,520,'#171b1a',26300,0,true);
+    [-.9,0,.9].forEach((x,index)=>scatterCylinder(3.65+x,.59,-1.30,.045,1.18,230,'#dfa52c',26900+index*250,'y',true));
+    scatterCylinder(3.65,1.13,-1.30,.045,1.8,300,'#dfa52c',27700,'x',true);
+    scatterCylinder(3.65,.62,-1.30,.045,1.8,300,'#dfa52c',28100,'x',true);
   }
 
   function buildAccident(){
@@ -430,23 +509,45 @@
     });
 
     function scatterVehicle(name,cx,cz,length,width,suv,bodyColor,seed){
-      const bodyHeight=suv ? .62 : .50,cabinLength=length*(suv ? .56 : .48),cabinY=suv?1.16:1.02,cabinZ=cz+(suv?-.08:.16);
-      scatterBox(cx,.58,cz,width,bodyHeight,length,1700,bodyColor,seed,0,true);
-      scatterBox(cx,.34,cz,width*.96,.28,length*1.015,900,'#171c1d',seed+1800,0,true);
-      scatterBox(cx,cabinY,cabinZ,width*.78,suv ? .82 : .64,cabinLength,1100,bodyColor,seed+2800,0,true);
-      scatterBox(cx,suv?1.22:1.08,cabinZ,width*.70,suv ? .56 : .46,cabinLength+.035,780,'#263b42',seed+4000,0,true);
-      scatterBox(cx,suv?1.63:1.36,cabinZ,width*.68,.04,cabinLength*.98,330,bodyColor,seed+4900,0,true);
-      scatterBox(cx,.43,cz-length/2-.04,width*1.03,.14,.16,260,'#171c1d',seed+5300,0,true);
-      scatterBox(cx,.43,cz+length/2+.04,width*1.03,.14,.16,260,'#171c1d',seed+5600,0,true);
+      const halfWidth=width/2,cabinLength=length*(suv ? .70 : .56),cabinHalf=cabinLength/2,cabinZ=cz+(suv ? -.08 : .18);
+      const bodyStations=suv?[
+        {z:-.50*length,rx:.84*halfWidth,cy:.64,ry:.23},{z:-.45*length,rx:.97*halfWidth,cy:.67,ry:.32},
+        {z:-.32*length,rx:halfWidth,cy:.69,ry:.35},{z:.35*length,rx:halfWidth,cy:.69,ry:.35},
+        {z:.49*length,rx:halfWidth,cy:.67,ry:.31},{z:.50*length,rx:.99*halfWidth,cy:.66,ry:.28}
+      ]:[
+        {z:-.50*length,rx:.76*halfWidth,cy:.62,ry:.18},{z:-.45*length,rx:.96*halfWidth,cy:.65,ry:.27},
+        {z:-.34*length,rx:halfWidth,cy:.68,ry:.30},{z:.30*length,rx:halfWidth,cy:.68,ry:.30},
+        {z:.45*length,rx:.94*halfWidth,cy:.66,ry:.27},{z:.50*length,rx:.78*halfWidth,cy:.62,ry:.20}
+      ];
+      const underbody=bodyStations.map(station=>({z:station.z,rx:station.rx*.92,cy:.36,ry:.13}));
+      scatterLoft(cx,cz,underbody,700,'#171c1d',seed,.68,true);
+      scatterLoft(cx,cz,bodyStations,2500,bodyColor,seed+900,.62,true);
+
+      const glassStations=suv?[
+        {z:-cabinHalf,rx:.58*halfWidth,cy:1.08,ry:.08},{z:-cabinHalf*.76,rx:.78*halfWidth,cy:1.34,ry:.34},
+        {z:cabinHalf*.72,rx:.79*halfWidth,cy:1.35,ry:.35},{z:cabinHalf,rx:.69*halfWidth,cy:1.16,ry:.13}
+      ]:[
+        {z:-cabinHalf,rx:.53*halfWidth,cy:.98,ry:.07},{z:-cabinHalf*.62,rx:.76*halfWidth,cy:1.18,ry:.28},
+        {z:cabinHalf*.56,rx:.75*halfWidth,cy:1.19,ry:.29},{z:cabinHalf,rx:.52*halfWidth,cy:1.00,ry:.08}
+      ];
+      scatterLoft(cx,cabinZ,glassStations,1500,'#263b42',seed+3600,.90,true);
+      const roofY=suv ? 1.70 : 1.48,roofHalf=cabinHalf*(suv ? .72 : .54);
+      scatterLoft(cx,cabinZ,[{z:-roofHalf,rx:.61*halfWidth,cy:roofY,ry:.035},{z:roofHalf,rx:.62*halfWidth,cy:roofY,ry:.035}],300,bodyColor,seed+5200,.72,true);
+
+      const pillarY=suv ? 1.34 : 1.18,pillarHeight=suv ? .53 : .40,pillarOffsets=suv ? [-.50,0,.52] : [-.47,.03,.48];
+      [-1,1].forEach(side=>pillarOffsets.forEach((factor,index)=>scatterBox(cx+side*halfWidth*(suv ? .80 : .77),pillarY,cabinZ+factor*cabinHalf,.045,pillarHeight,.075,115,bodyColor,seed+5600+(side+1)*370+index*120,0,true)));
+      scatterBox(cx,.43,cz-length/2-.055,width*.88,.13,.15,230,'#171c1d',seed+6800,0,true);
+      scatterBox(cx,.43,cz+length/2+.055,width*.88,.13,.15,230,'#171c1d',seed+7100,0,true);
       const wheelZ=length*.31;
       [-1,1].forEach(side=>[-1,1].forEach(end=>{
-        scatterCylinder(cx+side*(width/2+.045),.38,cz+end*wheelZ,suv ? .42 : .37,.26,360,'#101313',seed+6000+(side+1)*500+(end+1)*210,'x',true);
-        scatterCylinder(cx+side*(width/2+.052),.38,cz+end*wheelZ,suv ? .22 : .20,.275,220,'#aeb8b8',seed+7200+(side+1)*500+(end+1)*210,'x',true);
+        scatterCylinder(cx+side*(width/2+.025),.38,cz+end*wheelZ,suv ? .42 : .37,.24,390,'#101313',seed+7600+(side+1)*500+(end+1)*210,'x',true);
+        scatterCylinder(cx+side*(width/2+.035),.38,cz+end*wheelZ,suv ? .22 : .20,.255,240,'#aeb8b8',seed+8800+(side+1)*500+(end+1)*210,'x',true);
       }));
       [-.55,.55].forEach((offset,index)=>{
-        scatterBox(cx+offset,.68,cz-length/2-.105,.36,.19,.055,170,'#e7ecdd',seed+8400+index*200,0,true);
-        scatterBox(cx+offset,.73,cz+length/2+.105,.38,.22,.055,170,'#a9242a',seed+8900+index*200,0,true);
+        scatterBox(cx+offset,.68,cz-length/2-.105,.34,.17,.055,170,'#e7ecdd',seed+10000+index*200,0,true);
+        scatterBox(cx+offset,.73,cz+length/2+.105,.34,.20,.055,170,'#a9242a',seed+10500+index*200,0,true);
       });
+      [-1,1].forEach((side,index)=>scatterSphere(cx+side*(halfWidth+.10),suv?1.13:1.02,cabinZ-cabinHalf*.55,.11,95,'#182326',seed+10900+index*160));
     }
 
     scatterVehicle('blue-suv',0,-1.55,4.25,1.92,true,'#194a78',12400);
@@ -465,7 +566,7 @@
   }
 
   function buildGeometry(){
-    points=[];lineSegments=[];solidBoxes=[];solidCylinders=[];
+    points=[];lineSegments=[];solidBoxes=[];solidCylinders=[];solidTubes=[];solidLofts=[];
     if(state.scenarioId==='incident')buildIncident();
     if(state.scenarioId==='industrial')buildIndustrial();
     if(state.scenarioId==='construction')buildConstruction();
@@ -527,7 +628,7 @@
 
   function boxCorners(box){
     const corners=[];
-    for(const x of[-.5,.5])for(const y of[-.5,.5])for(const z of[-.5,.5]){const[rx,rz]=rotateXZ(x*box.sx,z*box.sz,box.rotation||0);corners.push([box.cx+rx,box.cy+y*box.sy,box.cz+rz]);}
+    for(const x of[-.5,.5])for(const y of[-.5,.5])for(const z of[-.5,.5]){const[rx,ry,rz]=rotateXYZ(x*box.sx,y*box.sy,z*box.sz,box.rotation||0);corners.push([box.cx+rx,box.cy+ry,box.cz+rz]);}
     return corners;
   }
 
@@ -555,6 +656,41 @@
         faces.push({points:polygon,depth:polygon.reduce((sum,point)=>sum+point.depth,0)/4,color:cylinder.color,shade:.24+(segment%4)*.035,key:`c${cylinderIndex}`});
       }
       rings.forEach((ring,end)=>faces.push({points:ring,depth:ring.reduce((sum,point)=>sum+point.depth,0)/ring.length,color:cylinder.color,shade:end?.34:.2,key:`c${cylinderIndex}` }));
+    });
+    solidTubes.forEach((tube,tubeIndex)=>{
+      const segments=12,frame=tubeFrame(tube.a,tube.b),rings=[[],[]];
+      [tube.a,tube.b].forEach((center,end)=>{
+        for(let segment=0;segment<segments;segment++){
+          const angle=segment/segments*Math.PI*2,point=[
+            center[0]+frame.side[0]*Math.cos(angle)*tube.radius+frame.up[0]*Math.sin(angle)*tube.radius,
+            center[1]+frame.side[1]*Math.cos(angle)*tube.radius+frame.up[1]*Math.sin(angle)*tube.radius,
+            center[2]+frame.side[2]*Math.cos(angle)*tube.radius+frame.up[2]*Math.sin(angle)*tube.radius
+          ];
+          rings[end].push(project(point,basis));
+        }
+      });
+      if(rings.some(ring=>ring.some(point=>!point)))return;
+      for(let segment=0;segment<segments;segment++){
+        const next=(segment+1)%segments,polygon=[rings[0][segment],rings[0][next],rings[1][next],rings[1][segment]];
+        faces.push({points:polygon,depth:polygon.reduce((sum,point)=>sum+point.depth,0)/4,color:tube.color,shade:.27+(segment%4)*.03,key:`t${tubeIndex}`});
+      }
+      rings.forEach((ring,end)=>faces.push({points:ring,depth:ring.reduce((sum,point)=>sum+point.depth,0)/ring.length,color:tube.color,shade:end?.36:.22,key:`t${tubeIndex}`}));
+    });
+    solidLofts.forEach((loft,loftIndex)=>{
+      const segments=18,rings=loft.stations.map(station=>{
+        const ring=[];
+        for(let segment=0;segment<segments;segment++){
+          const p=loftRingPoint(station,segment/segments*Math.PI*2,loft.roundness);
+          ring.push(project([loft.cx+p[0],p[1],loft.cz+p[2]],basis));
+        }
+        return ring;
+      });
+      if(rings.some(ring=>ring.some(point=>!point)))return;
+      for(let ringIndex=0;ringIndex<rings.length-1;ringIndex++)for(let segment=0;segment<segments;segment++){
+        const next=(segment+1)%segments,polygon=[rings[ringIndex][segment],rings[ringIndex][next],rings[ringIndex+1][next],rings[ringIndex+1][segment]];
+        faces.push({points:polygon,depth:polygon.reduce((sum,point)=>sum+point.depth,0)/4,color:loft.color,shade:.24+(segment%6)*.025,key:`l${loftIndex}`});
+      }
+      [rings[0],rings[rings.length-1]].forEach((ring,end)=>faces.push({points:ring,depth:ring.reduce((sum,point)=>sum+point.depth,0)/ring.length,color:loft.color,shade:end?.36:.22,key:`l${loftIndex}`}));
     });
     faces.sort((a,b)=>b.depth-a.depth);
     faces.forEach(face=>{ctx.save();ctx.beginPath();face.points.forEach((p,index)=>index?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();ctx.fillStyle=rgba(face.color,state.meshAlpha*face.shade);ctx.strokeStyle=rgba(scenario().accent,state.meshAlpha*.16);ctx.lineWidth=.45;ctx.fill();ctx.stroke();ctx.restore();});
