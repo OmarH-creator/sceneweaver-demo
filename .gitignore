@@ -1,0 +1,21 @@
+.playwright-cli/
+
+# Local QA, research captures, and intermediate image-generation outputs.
+output/*
+!output/imagegen/
+output/imagegen/*
+!output/imagegen/PROMPTS.md
+
+# Superseded source renders; the website uses only *-photo-{a,b,c}.png.
+assets/views/incident-[abc].png
+assets/views/industrial-[abc].png
+assets/views/construction-[abc].png
+assets/views/accident-[abc].png
+assets/views/*-real-*.png
+
+# Local browser/calibration helpers that are not required by GitHub Pages.
+tools/audit_*.pw.js
+tools/calibrate_photo_matches.py
+
+__pycache__/
+*.mp4
